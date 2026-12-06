@@ -1,0 +1,31 @@
+# Rust build output
+target/
+
+# Python environments, bytecode, and tool caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Generated distribution files
+dist/
+build/
+wheels/
+*.whl
+
+# JavaScript dependencies if a web UI is added later
+node_modules/
+
+# Local secrets (review example files before committing)
+.env
+.env.*
+!.env.example
+
+# Windows and macOS file-manager metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
