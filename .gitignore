@@ -1,6 +1,12 @@
 # Rust build output
 target/
 
+# Compiled extension modules and Windows debug symbols from in-place maturin/PyO3 builds
+*.pyd
+*.pdb
+*.so
+*.dylib
+
 # Python environments, bytecode, and tool caches
 .venv/
 venv/
@@ -9,7 +15,19 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.pyre/
+.pytype/
+.tox/
+.nox/
+.hypothesis/
+.ipynb_checkpoints/
 *.egg-info/
+
+# Test coverage reports
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 
 # Generated distribution files
 dist/
@@ -24,6 +42,14 @@ node_modules/
 .env
 .env.*
 !.env.example
+
+# Editor and IDE state (tracked: .vscode/ settings if you decide to share them)
+.idea/
+*.swp
+*~
+
+# Local logs
+*.log
 
 # Windows and macOS file-manager metadata
 Thumbs.db

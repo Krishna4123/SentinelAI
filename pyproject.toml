@@ -1,0 +1,39 @@
+[project]
+name = "sentinelai"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Krishna4123", email = "krishnaprasath42213@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "defusedxml>=0.7.1",
+    "numpy>=2.5.5",
+    "pyttsx3>=2.99",
+    "sounddevice>=0.5.6",
+]
+
+[project.scripts]
+sentinelai = "sentinelai:main"
+
+[build-system]
+requires = ["maturin>=1.16,<2.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "core/Cargo.toml"
+module-name = "sentinelai._core"
+python-source = "src"
+features = ["extension-module"]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.16.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+addopts = "-p no:tmpdir"
+testpaths = ["tests"]
