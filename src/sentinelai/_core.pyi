@@ -7,6 +7,12 @@ __version__: str
 def used_memory_percent(total_bytes: int, available_bytes: int) -> int | None:
     """Calculate whole-number used memory percentage (0..=100), or None if invalid."""
 
+def validate_feed_url(
+    url: str,
+    allowed_domains: Sequence[str] | None = None,
+) -> str:
+    """Validate an HTTPS feed URL via Rust SSRF policy and return ValidatedUrl JSON."""
+
 class SentinelEngine:
     """Compiled Rust policy, approval, telemetry, filesystem, and audit engine."""
 
@@ -33,3 +39,6 @@ class SentinelEngine:
 
     def execute_with_decision(self, decision_json: str) -> str:
         """Revalidate a `PermissionDecision` JSON string, execute, and return `ExecutionResult` JSON."""
+
+    def cancel_operation(self, operation_id: str) -> bool:
+        """Signal cooperative cancellation for an active operation ID."""

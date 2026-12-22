@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use crate::audit::AuditLogger;
 use crate::contracts::PermissionDecision;
 use crate::engine::SentinelEngine as CoreSentinelEngine;
+use crate::net_policy::{FeedPolicyConfig, validate_feed_url as core_validate_feed_url};
 use crate::policy::PolicyConfig;
 
 /// Python-callable wrapper around [`crate::used_memory_percent`].
@@ -16,6 +17,25 @@ use crate::policy::PolicyConfig;
 #[pyfunction]
 fn used_memory_percent(total_bytes: u64, available_bytes: u64) -> Option<u8> {
     crate::used_memory_percent(total_bytes, available_bytes)
+}
+
+/// Validates an external RSS/Atom feed URL against SentinelAI's HTTPS and SSRF policy.
+///
+/// Returns a JSON string representing [`crate::net_policy::ValidatedUrl`]
+/// (`normalized_url`, `host`, `port`, `path_and_query`), or raises `ValueError`
+/// when the URL is rejected by policy.
+#[pyfunction]
+#[pyo3(signature = (url, allowed_domains=None))]
+fn validate_feed_url(url: &str, allowed_domains: Option<Vec<String>>) -> PyResult<String> {
+    let config = match allowed_domains {
+        Some(domains) => FeedPolicyConfig::with_allowed_domains(domains),
+        None => FeedPolicyConfig::default(),
+    };
+    let validated = core_validate_feed_url(url, &config)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    serde_json::to_string(&validated).map_err(|err| {
+        PyRuntimeError::new_err(format!("Failed to serialize validated feed URL: {err}"))
+    })
 }
 
 /// Thread-safe Python FFI wrapper around [`CoreSentinelEngine`].
@@ -120,12 +140,18 @@ impl PySentinelEngine {
         serde_json::to_string(&result)
             .map_err(|err| PyRuntimeError::new_err(format!("Failed to serialize result: {err}")))
     }
+
+    /// Signals cooperative cancellation for an active operation (`preview_id` or `execution_id`).
+    fn cancel_operation(&self, operation_id: &str) -> bool {
+        self.inner.cancel_operation(operation_id)
+    }
 }
 
 /// Native Rust extension module exposed as `sentinelai._core`.
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(used_memory_percent, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_feed_url, m)?)?;
     m.add_class::<PySentinelEngine>()?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

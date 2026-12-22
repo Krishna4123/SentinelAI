@@ -15,7 +15,12 @@ from sentinelai.models import (
     UndoRecordView,
 )
 
-__all__ = ["SentinelClient", "core_version", "used_memory_percent"]
+__all__ = [
+    "SentinelClient",
+    "core_version",
+    "used_memory_percent",
+    "validate_feed_url",
+]
 
 _REQUEST_SOURCE_MAP: dict[str, dict[str, str]] = {
     "UserCli": {"kind": "user_cli"},
@@ -85,6 +90,44 @@ def used_memory_percent(total_bytes: int, available_bytes: int) -> int | None:
     total = _require_non_negative_int(total_bytes, "total_bytes")
     available = _require_non_negative_int(available_bytes, "available_bytes")
     return _core.used_memory_percent(total, available)
+
+
+def validate_feed_url(
+    url: str,
+    allowed_domains: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Validate an HTTPS feed URL via Rust's SSRF and domain-allowlist policy.
+
+    Returns a dictionary parsed from Rust `ValidatedUrl` JSON containing
+    `normalized_url`, `host`, `port`, and `path_and_query`.
+
+    Raises:
+        TypeError: If `url` is not a `str` or `allowed_domains` is invalid.
+        ValueError: If the URL violates Rust's HTTPS/SSRF/allowlist policy.
+    """
+    if not isinstance(url, str):
+        raise TypeError(f"url must be a str, got {type(url).__name__}")
+    resolved_domains: list[str] | None = None
+    if allowed_domains is not None:
+        if isinstance(allowed_domains, (str, bytes, Path)):
+            raise TypeError(
+                "allowed_domains must be a sequence of str, "
+                f"got {type(allowed_domains).__name__}"
+            )
+        resolved_domains = []
+        for idx, domain in enumerate(allowed_domains):
+            if not isinstance(domain, str):
+                raise TypeError(
+                    f"allowed_domains[{idx}] must be str, got {type(domain).__name__}"
+                )
+            resolved_domains.append(domain)
+    raw = _core.validate_feed_url(url, resolved_domains)
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise TypeError(
+            f"Expected JSON object for validated feed URL, got {type(parsed).__name__}"
+        )
+    return parsed
 
 
 class SentinelClient:
@@ -234,3 +277,11 @@ class SentinelClient:
             )
         result_json = self._engine.execute_with_decision(decision_json)
         return ExecutionResultView.from_json(result_json)
+
+    def cancel_operation(self, operation_id: str) -> bool:
+        """Signal cooperative cancellation for an active operation (`preview_id` or `execution_id`)."""
+        if not isinstance(operation_id, str):
+            raise TypeError(
+                f"operation_id must be a str, got {type(operation_id).__name__}"
+            )
+        return bool(self._engine.cancel_operation(operation_id))

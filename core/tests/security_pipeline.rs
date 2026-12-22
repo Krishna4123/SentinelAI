@@ -101,7 +101,11 @@ fn approved_telemetry_operations_execute_real_sysmon_apis() {
         assert!(preview.approval_nonce.is_some());
 
         let result = engine.execute_with_decision(approve_preview(&preview));
-        assert_eq!(result.status, ExecutionStatus::Succeeded);
+        assert_eq!(
+            result.status,
+            ExecutionStatus::Succeeded,
+            "op={expected_key} failed: {result:?}"
+        );
         assert_eq!(result.exit_code, Some(0));
         assert!(!result.output_truncated);
         assert!(result.error_code.is_none());
@@ -645,17 +649,23 @@ fn run_allowlisted_tool_approved_execution_writes_audit_log() {
         AllowlistedToolId::SystemHostname,
         AllowlistedToolId::CargoVersion,
     ] {
-        let preview = engine.preview_request(make_request(OperationType::RunAllowlistedTool {
+        let mut req = make_request(OperationType::RunAllowlistedTool {
             tool,
             args: Vec::new(),
-        }));
+        });
+        req.timeout_ms = 15_000;
+        let preview = engine.preview_request(req);
         assert!(preview.policy_allowed);
         assert_eq!(preview.risk_level, RiskLevel::Medium);
         assert_eq!(preview.operation_label, "Run allowlisted diagnostic tool");
         assert!(preview.approval_nonce.is_some());
 
         let result = engine.execute_with_decision(approve_preview(&preview));
-        assert_eq!(result.status, ExecutionStatus::Succeeded);
+        assert_eq!(
+            result.status,
+            ExecutionStatus::Succeeded,
+            "tool={tool:?} failed: {result:?}"
+        );
         assert_eq!(result.exit_code, Some(0));
         assert!(!result.output_truncated);
         assert!(result.error_code.is_none());

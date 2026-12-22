@@ -7,13 +7,31 @@ from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from sentinelai.ai.intent import IntentInterpretationError, IntentInterpreter
+from sentinelai.ai.planner import ExecutionPlan, PlanStep, TaskPlanner
+from sentinelai.ai.provider import LLMProvider, LocalOllamaProvider, NullProvider
 from sentinelai.bridge import SentinelClient, core_version, used_memory_percent
 from sentinelai.display import format_execution_result, format_preview
+from sentinelai.info.briefing import NewsBriefingService
+from sentinelai.info.feeds import (
+    NEWS_CATEGORIES,
+    BriefingPreferences,
+    FeedValidationError,
+)
 from sentinelai.models import (
     DecisionKind,
     ExecutionResultView,
+    OperationPreviewView,
     PermissionDecisionPayload,
 )
+from sentinelai.voice.audio_capture import (
+    AudioCaptureError,
+    MicPermissionError,
+    PushToTalkRecorder,
+    list_input_devices,
+)
+from sentinelai.voice.pipeline import VoiceCommandPipeline, VoicePipelineError
+from sentinelai.voice.stt import SttError, WakeWordFilter
 
 __all__ = ["main"]
 
@@ -235,6 +253,96 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run an interactive session preserving undo state across commands.",
     )
 
+    # Milestone 4: Natural-language ask & planning
+    ask_parser = subparsers.add_parser(
+        "ask",
+        help="Interpret a natural-language request and run with Rust approval.",
+    )
+    ask_parser.add_argument(
+        "prompt",
+        nargs="+",
+        help="Natural-language request (or multi-step goal separated by 'then' / ';').",
+    )
+    ask_parser.add_argument(
+        "--provider",
+        choices=["none", "ollama"],
+        default="none",
+        help="Optional LLM fallback provider (default: none / offline rules only).",
+    )
+    ask_parser.add_argument(
+        "--model",
+        default=None,
+        help="Optional model name when --provider ollama is selected.",
+    )
+
+    # Milestone 5A: Bounded allowlisted tool execution
+    tool_parser = subparsers.add_parser(
+        "tool",
+        help="Run a bounded allowlisted diagnostic tool (approval required).",
+    )
+    tool_parser.add_argument(
+        "tool_name",
+        choices=[
+            "rustc_version",
+            "cargo_version",
+            "python_version",
+            "system_hostname",
+            "where_binary",
+        ],
+        help="Allowlisted tool identifier.",
+    )
+    tool_parser.add_argument(
+        "tool_args",
+        nargs="*",
+        help="Optional tool arguments (validated by Rust policy).",
+    )
+
+    # Milestone 5C: News briefing
+    news_parser = subparsers.add_parser(
+        "news",
+        help="Fetch or load a read-only news briefing with separated facts and summary.",
+    )
+    news_parser.add_argument(
+        "--category",
+        dest="categories",
+        action="append",
+        choices=list(NEWS_CATEGORIES),
+        default=None,
+        help="Filter by news category (repeatable).",
+    )
+    news_parser.add_argument(
+        "--max-stories",
+        type=int,
+        default=10,
+        help="Maximum stories to include (1..=200, default: 10).",
+    )
+    news_parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use cached news only without making network requests.",
+    )
+
+    # Milestone 5B: Voice devices & push-to-talk
+    subparsers.add_parser(
+        "voice-devices",
+        help="List available audio input devices.",
+    )
+
+    voice_ask_parser = subparsers.add_parser(
+        "voice-ask",
+        help="Run a consent-gated push-to-talk voice command through Rust approval.",
+    )
+    voice_ask_parser.add_argument(
+        "--wake-word",
+        action="store_true",
+        help="Require the 'sentinel' wake word prefix in transcribed speech.",
+    )
+    voice_ask_parser.add_argument(
+        "--mic-consent",
+        action="store_true",
+        help="Explicitly grant one-time microphone access without an extra prompt.",
+    )
+
     return parser
 
 
@@ -258,6 +366,7 @@ def _print_default_status() -> int:
         "Filesystem & app commands (approval required): "
         "ls, find, stat, read, mkdir, rename, copy, move, organize, trash, undo, launch, session"
     )
+    print("AI, tool, news & voice commands: ask, tool, news, voice-devices, voice-ask")
     print("Usage: sentinelai <command> [options] (run `sentinelai --help` for details)")
     return 0
 
@@ -471,7 +580,205 @@ def _build_operation_spec(
             {"app": args.app, "target_path": args.target_path},
             f"Launch allowlisted app {args.app}",
         )
+    if cmd == "tool":
+        return (
+            "run_allowlisted_tool",
+            {"tool": args.tool_name, "args": list(args.tool_args)},
+            f"Run allowlisted tool {args.tool_name}",
+        )
     return None
+
+
+def _build_provider(provider_name: str, model_name: str | None) -> LLMProvider:
+    """Construct the requested LLM provider for `ask`."""
+    if provider_name == "ollama":
+        if model_name:
+            return LocalOllamaProvider(model=model_name)
+        return LocalOllamaProvider()
+    return NullProvider()
+
+
+def _run_ask(
+    client: SentinelClient,
+    prompt_parts: list[str],
+    provider_name: str,
+    model_name: str | None,
+    input_fn: Callable[[str], str] | None,
+) -> int:
+    """Interpret a natural-language prompt and execute via Rust preview & approval."""
+    prompt_text = " ".join(prompt_parts).strip()
+    provider = _build_provider(provider_name, model_name)
+    interpreter = IntentInterpreter(provider=provider)
+    planner = TaskPlanner(interpreter=interpreter, provider=provider)
+
+    try:
+        plan: ExecutionPlan = planner.plan(prompt_text)
+    except IntentInterpretationError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    def _approve_step(
+        preview: OperationPreviewView, step: PlanStep
+    ) -> PermissionDecisionPayload:
+        if len(plan.steps) > 1:
+            print(f"\nStep {step.step_index}/{len(plan.steps)}: {step.description}")
+        print(format_preview(preview))
+        decision, reason = _prompt_for_decision(input_fn)
+        return PermissionDecisionPayload(
+            preview_id=preview.preview_id,
+            request_digest=preview.request_digest,
+            approval_nonce=preview.approval_nonce or "",
+            decision=decision,
+            reason=reason,
+        )
+
+    summary = planner.execute_plan(plan, client, _approve_step)
+    for record in summary.records:
+        if record.preview is not None and not record.preview.policy_allowed:
+            print(format_preview(record.preview))
+        if record.result is not None:
+            print(format_execution_result(record.result))
+
+    if summary.halted_reason is not None:
+        print(summary.halted_reason, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _run_news(
+    args: argparse.Namespace,
+    news_service: NewsBriefingService | None = None,
+) -> int:
+    """Run the read-only news briefing command."""
+    categories = tuple(args.categories) if args.categories else NEWS_CATEGORIES
+    try:
+        prefs = BriefingPreferences(
+            enabled_categories=categories,
+            max_stories=args.max_stories,
+            offline_only=args.offline,
+        )
+        service = (
+            news_service
+            if news_service is not None
+            else NewsBriefingService(preferences=prefs)
+        )
+        briefing = service.generate_briefing(preferences=prefs)
+    except (FeedValidationError, ValueError, TypeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(briefing.format_text())
+    return 0
+
+
+def _run_voice_devices() -> int:
+    """List available audio input devices."""
+    devices = list_input_devices()
+    if not devices:
+        print("No audio input devices found.")
+        return 0
+
+    print("Available audio input devices:")
+    for dev in devices:
+        default_tag = " [default]" if dev.is_default else ""
+        print(
+            f"  - [{dev.index}] {dev.name} "
+            f"(channels={dev.max_input_channels}, rate={int(dev.default_samplerate)} Hz)"
+            f"{default_tag}"
+        )
+    return 0
+
+
+def _prompt_mic_consent(input_fn: Callable[[str], str] | None) -> bool:
+    """Explicitly ask the user for one-time microphone consent."""
+    reader = input_fn if input_fn is not None else input
+    try:
+        response = reader(
+            "Allow SentinelAI to access your microphone for one push-to-talk command? [y/N]: "
+        )
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return response.strip().lower() in {"y", "yes"}
+
+
+def _run_voice_ask(
+    client: SentinelClient,
+    args: argparse.Namespace,
+    input_fn: Callable[[str], str] | None,
+    voice_pipeline: VoiceCommandPipeline | None = None,
+) -> int:
+    """Run a consent-gated push-to-talk voice command through Rust approval."""
+    mic_granted = bool(args.mic_consent)
+    if not mic_granted:
+        mic_granted = _prompt_mic_consent(input_fn)
+    if not mic_granted:
+        print("Microphone access denied; not recording.", file=sys.stderr)
+        return 1
+
+    pipeline = voice_pipeline
+    if pipeline is None:
+        try:
+            recorder = PushToTalkRecorder(mic_permission_granted=True)
+            wake_filter = WakeWordFilter(enabled=bool(args.wake_word))
+            pipeline = VoiceCommandPipeline(
+                client=client,
+                recorder=recorder,
+                wake_word_filter=wake_filter,
+            )
+        except (MicPermissionError, AudioCaptureError, ValueError, TypeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+    reader = input_fn if input_fn is not None else input
+    try:
+        pipeline.start_listening()
+    except (MicPermissionError, AudioCaptureError, VoicePipelineError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        reader("Recording... press Enter to stop (or Ctrl+C to cancel): ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        pipeline.cancel()
+        print("Voice recording cancelled.", file=sys.stderr)
+        return 1
+
+    def _approve_voice(preview: OperationPreviewView) -> PermissionDecisionPayload:
+        print(format_preview(preview))
+        decision, reason = _prompt_for_decision(input_fn)
+        return PermissionDecisionPayload(
+            preview_id=preview.preview_id,
+            request_digest=preview.request_digest,
+            approval_nonce=preview.approval_nonce or "",
+            decision=decision,
+            reason=reason,
+        )
+
+    try:
+        outcome = pipeline.stop_and_run(approval_callback=_approve_voice)
+    except (
+        MicPermissionError,
+        AudioCaptureError,
+        VoicePipelineError,
+        SttError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if outcome.command_text:
+        print(f"Heard command: {outcome.command_text}")
+    if outcome.result is not None:
+        print(format_execution_result(outcome.result))
+    if outcome.status != "executed":
+        if outcome.error_message:
+            print(
+                f"Voice pipeline ({outcome.status}): {outcome.error_message}",
+                file=sys.stderr,
+            )
+        return 1
+    return 0
 
 
 def _strip_matching_quotes(token: str) -> str:
@@ -534,6 +841,24 @@ def _run_session(
         if sub_args.command == "memory-percent":
             _run_memory_percent(sub_args.total, sub_args.available)
             continue
+        if sub_args.command == "ask":
+            _run_ask(
+                client,
+                sub_args.prompt,
+                sub_args.provider,
+                sub_args.model,
+                input_fn,
+            )
+            continue
+        if sub_args.command == "news":
+            _run_news(sub_args)
+            continue
+        if sub_args.command == "voice-devices":
+            _run_voice_devices()
+            continue
+        if sub_args.command == "voice-ask":
+            _run_voice_ask(client, sub_args, input_fn)
+            continue
 
         spec = _build_operation_spec(sub_args)
         if spec is None:
@@ -548,6 +873,8 @@ def main(
     *,
     client: SentinelClient | None = None,
     input_fn: Callable[[str], str] | None = None,
+    news_service: NewsBriefingService | None = None,
+    voice_pipeline: VoiceCommandPipeline | None = None,
 ) -> int:
     """CLI entry point for SentinelAI."""
     parser = _build_parser()
@@ -559,6 +886,12 @@ def main(
     if args.command == "memory-percent":
         return _run_memory_percent(args.total, args.available)
 
+    if args.command == "news":
+        return _run_news(args, news_service=news_service)
+
+    if args.command == "voice-devices":
+        return _run_voice_devices()
+
     active_client = (
         client
         if client is not None
@@ -567,6 +900,23 @@ def main(
 
     if args.command in {"session", "interactive"}:
         return _run_session(parser, active_client, input_fn)
+
+    if args.command == "ask":
+        return _run_ask(
+            active_client,
+            args.prompt,
+            args.provider,
+            args.model,
+            input_fn,
+        )
+
+    if args.command == "voice-ask":
+        return _run_voice_ask(
+            active_client,
+            args,
+            input_fn,
+            voice_pipeline=voice_pipeline,
+        )
 
     spec = _build_operation_spec(args)
     if spec is not None:
