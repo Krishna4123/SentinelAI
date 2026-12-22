@@ -17,6 +17,9 @@ import {
   speakText,
   stopSpeaking,
   updatePrivacySettings,
+  voicePttCancel,
+  voicePttStart,
+  voicePttStop,
 } from "./api";
 import { ApprovalPanel } from "./components/ApprovalPanel";
 import { AssistantView } from "./components/AssistantView";
@@ -52,6 +55,7 @@ import type {
   SystemSummary,
   TabId,
   UndoRecord,
+  VoicePttPhase,
 } from "./types";
 
 const DEFAULT_PRIVACY: PrivacySettings = {
@@ -81,7 +85,7 @@ export function App() {
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [micDevices, setMicDevices] = useState<MicDeviceInfo[]>([]);
   const [selectedMicIndex, setSelectedMicIndex] = useState<number | null>(null);
-  const [isListening, setIsListening] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<VoicePttPhase>("Idle");
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -492,6 +496,106 @@ export function App() {
     }
   }, []);
 
+  const handleStartPushToTalk = useCallback(async () => {
+    if (!privacy.mic_consent) {
+      setBannerError(
+        "Microphone consent is disabled; enable Mic Consent in Settings before recording.",
+      );
+      return;
+    }
+    setBannerError(null);
+    try {
+      const res = await voicePttStart(selectedMicIndex);
+      if (res.recording_active) {
+        setVoicePhase("Listening");
+        setPipelineState("Listening");
+      } else {
+        setVoicePhase("Idle");
+        setPipelineState("Idle");
+      }
+    } catch (err) {
+      setVoicePhase("Idle");
+      setPipelineState("Failed");
+      const msg = err instanceof Error ? err.message : String(err);
+      setBannerError(msg);
+      appendMessage("system", `Push-to-Talk start failed: ${msg}`);
+    }
+  }, [appendMessage, privacy.mic_consent, selectedMicIndex]);
+
+  const handleStopPushToTalk = useCallback(async () => {
+    setBannerError(null);
+    setVoicePhase("Processing");
+    setPipelineState("Processing");
+    try {
+      const res = await voicePttStop();
+      setVoicePhase("Idle");
+
+      const transcriptText = res.transcript?.text?.trim();
+      if (res.transcript && transcriptText) {
+        appendMessage("user", transcriptText, { transcript: res.transcript });
+      } else if (res.transcript) {
+        appendMessage("system", "No speech detected in voice recording.", {
+          transcript: res.transcript,
+        });
+      } else if (res.notes) {
+        appendMessage("system", res.notes);
+      }
+
+      if (res.requests && res.requests.length === 1) {
+        await handlePreviewRequest(res.requests[0]);
+        return;
+      }
+
+      if (res.requests && res.requests.length > 1) {
+        setPipelineState("Planning");
+        appendMessage(
+          "assistant",
+          res.notes ||
+            `Generated a ${res.requests.length}-step plan from voice input. Review and preview each step below.`,
+          {
+            planSteps: res.requests.map((r, idx) => ({
+              step_index: idx,
+              description: r.user_intent_summary || r.operation.operation,
+              operation: r.operation.operation,
+              parameters: r.operation.parameters,
+              request: r,
+            })),
+          },
+        );
+        return;
+      }
+
+      setPipelineState("Idle");
+      if (transcriptText) {
+        appendMessage(
+          "assistant",
+          res.notes ||
+            "Voice transcript did not map to an allowlisted operation.",
+        );
+      }
+    } catch (err) {
+      setVoicePhase("Idle");
+      setPipelineState("Failed");
+      const msg = err instanceof Error ? err.message : String(err);
+      setBannerError(msg);
+      appendMessage("system", `Push-to-Talk stop failed: ${msg}`);
+    }
+  }, [appendMessage, handlePreviewRequest]);
+
+  const handleCancelPushToTalk = useCallback(async () => {
+    setBannerError(null);
+    try {
+      await voicePttCancel();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBannerError(msg);
+    } finally {
+      setVoicePhase("Idle");
+      setPipelineState("Cancelled");
+      appendMessage("system", "Voice recording cancelled.");
+    }
+  }, [appendMessage]);
+
   const showApprovalPane =
     Boolean(pendingPreview) || pipelineState === "Executing";
 
@@ -548,11 +652,12 @@ export function App() {
               onToggleMicConsent={(consent) =>
                 void handleUpdatePrivacy({ ...privacy, mic_consent: consent })
               }
-              isListening={isListening}
-              onStartPushToTalk={() => {
-                if (privacy.mic_consent) setIsListening(true);
-              }}
-              onCancelPushToTalk={() => setIsListening(false)}
+              voicePhase={voicePhase}
+              pipelineState={pipelineState}
+              onStartPushToTalk={() => void handleStartPushToTalk()}
+              onStopPushToTalk={() => void handleStopPushToTalk()}
+              onCancelPushToTalk={() => void handleCancelPushToTalk()}
+              onOpenSettings={() => setActiveTab("settings")}
               ttsEnabled={ttsEnabled}
               isSpeaking={isSpeaking}
               onToggleTts={() => setTtsEnabled((v) => !v)}
@@ -560,6 +665,8 @@ export function App() {
               onSubmitPrompt={(p) => void handleSubmitPrompt(p)}
               onPreviewRequest={(req) => void handlePreviewRequest(req)}
               busy={
+                voicePhase === "Processing" ||
+                pipelineState === "Processing" ||
                 pipelineState === "Understanding" ||
                 pipelineState === "Executing"
               }

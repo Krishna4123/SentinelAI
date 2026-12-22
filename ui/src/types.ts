@@ -1,5 +1,7 @@
 export type PipelineState =
   | "Idle"
+  | "Listening"
+  | "Processing"
   | "Understanding"
   | "Planning"
   | "Waiting for Approval"
@@ -7,6 +9,8 @@ export type PipelineState =
   | "Succeeded"
   | "Failed"
   | "Cancelled";
+
+export type VoicePttPhase = "Idle" | "Listening" | "Processing";
 
 export type TabId =
   | "assistant"
@@ -127,6 +131,7 @@ export interface PrivacySettings {
   external_ai_consent: boolean;
   ai_provider: AiProviderKind;
   ai_model: string;
+  ai_base_url?: string | null;
 }
 
 export interface RequestSourceDesktop {
@@ -157,6 +162,7 @@ export interface PlanStepView {
   description: string;
   operation: string;
   parameters: Record<string, unknown>;
+  request?: OperationRequest;
 }
 
 export interface InterpretIntentResponse {
@@ -334,11 +340,38 @@ export interface MicDeviceInfo {
   is_default: boolean;
 }
 
+export interface VoiceTranscript {
+  text: string;
+  language: string;
+  confidence: number | null;
+  backend_id: string;
+  duration_s: number;
+  untrusted_input: boolean;
+}
+
+export interface VoicePttStartResponse {
+  state: string;
+  recording_active: boolean;
+}
+
+export interface VoicePttStopResponse {
+  state: string;
+  transcript: VoiceTranscript | null;
+  requests: OperationRequest[];
+  notes: string;
+}
+
+export interface VoicePttCancelResponse {
+  state: string;
+  recording_active: boolean;
+}
+
 export interface ConversationMessage {
   id: string;
   role: "user" | "assistant" | "system";
   text: string;
   timestamp_utc: string;
+  transcript?: VoiceTranscript;
   planSteps?: PlanStepView[];
   executionResult?: ExecutionResult;
 }

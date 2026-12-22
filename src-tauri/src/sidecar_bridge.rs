@@ -258,9 +258,31 @@ pub fn parse_json_rpc_response(line: &str, expected_id: u64) -> Result<Value, St
 
 /// Resolves `(python_executable, workspace_root)` for the Python sidecar.
 pub fn resolve_sidecar_environment() -> (PathBuf, Option<PathBuf>) {
-    let workspace_root = find_workspace_root();
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        candidates.push(parent.to_path_buf());
+    }
 
-    if let Some(explicit) = std::env::var_os("SENTINELAI_PYTHON")
+    let explicit = std::env::var_os("SENTINELAI_PYTHON");
+    resolve_sidecar_environment_from(explicit.as_deref(), &candidates)
+}
+
+/// Deterministic helper for resolving `(python_executable, workspace_root)` in priority order:
+/// 1. Explicit `SENTINELAI_PYTHON` override (if non-empty)
+/// 2. `.venv\Scripts\python.exe` (or `.venv/bin/python`) under an ancestor workspace root
+/// 3. `python.exe` (Windows) / `python` (non-Windows) fallback for packaged installs
+pub fn resolve_sidecar_environment_from(
+    explicit_python: Option<&std::ffi::OsStr>,
+    search_starts: &[PathBuf],
+) -> (PathBuf, Option<PathBuf>) {
+    let workspace_root = find_workspace_root_from(search_starts);
+
+    if let Some(explicit) = explicit_python
         && !explicit.is_empty()
     {
         return (PathBuf::from(explicit), workspace_root);
@@ -277,20 +299,15 @@ pub fn resolve_sidecar_environment() -> (PathBuf, Option<PathBuf>) {
         }
     }
 
-    (PathBuf::from("python"), workspace_root)
+    #[cfg(windows)]
+    let fallback = PathBuf::from("python.exe");
+    #[cfg(not(windows))]
+    let fallback = PathBuf::from("python");
+
+    (fallback, workspace_root)
 }
 
-fn find_workspace_root() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        candidates.push(parent.to_path_buf());
-    }
-
+fn find_workspace_root_from(candidates: &[PathBuf]) -> Option<PathBuf> {
     for start in candidates {
         for ancestor in start.ancestors() {
             if ancestor.join("pyproject.toml").is_file()
@@ -322,5 +339,63 @@ mod tests {
         let err_msg = parse_json_rpc_response(rpc_err, 7).expect_err("error object must fail");
         assert!(err_msg.contains("-32602"));
         assert!(err_msg.contains("Invalid params"));
+    }
+
+    #[test]
+    fn resolves_sidecar_python_in_priority_order() {
+        use std::ffi::OsStr;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "sentinelai_sidecar_res_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let nested_exe_dir = root.join("src-tauri").join("target").join("release");
+        fs::create_dir_all(root.join("src").join("sentinelai")).expect("src dir");
+        fs::create_dir_all(&nested_exe_dir).expect("nested dir");
+        fs::write(
+            root.join("pyproject.toml"),
+            "[project]\nname='sentinelai'\n",
+        )
+        .expect("pyproject");
+
+        // 1. No .venv and no explicit env -> falls back to python.exe / python.
+        let (exe, found_root) =
+            resolve_sidecar_environment_from(None, std::slice::from_ref(&nested_exe_dir));
+        assert_eq!(found_root.as_deref(), Some(root.as_path()));
+        #[cfg(windows)]
+        assert_eq!(exe, PathBuf::from("python.exe"));
+        #[cfg(not(windows))]
+        assert_eq!(exe, PathBuf::from("python"));
+
+        // 2. .venv present -> resolves .venv\Scripts\python.exe (or .venv/bin/python).
+        #[cfg(windows)]
+        let venv_python = root.join(".venv").join("Scripts").join("python.exe");
+        #[cfg(not(windows))]
+        let venv_python = root.join(".venv").join("bin").join("python");
+        fs::create_dir_all(venv_python.parent().expect("parent")).expect("venv dir");
+        fs::write(&venv_python, "").expect("dummy python");
+
+        let (exe_venv, _) = resolve_sidecar_environment_from(
+            Some(OsStr::new("")),
+            std::slice::from_ref(&nested_exe_dir),
+        );
+        assert_eq!(exe_venv, venv_python);
+
+        // 3. Explicit SENTINELAI_PYTHON overrides .venv.
+        let explicit = root.join("custom_python.exe");
+        let (exe_explicit, _) = resolve_sidecar_environment_from(
+            Some(explicit.as_os_str()),
+            std::slice::from_ref(&nested_exe_dir),
+        );
+        assert_eq!(exe_explicit, explicit);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

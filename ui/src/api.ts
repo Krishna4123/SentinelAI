@@ -13,12 +13,24 @@ import type {
   PolicyInfoDto,
   PrivacySettings,
   UndoRecord,
+  VoicePttCancelResponse,
+  VoicePttStartResponse,
+  VoicePttStopResponse,
 } from "./types";
 
 export class TauriDisconnectedError extends Error {
   constructor() {
     super("Desktop backend disconnected — launch via Tauri");
     this.name = "TauriDisconnectedError";
+  }
+}
+
+export class MicConsentDisabledError extends Error {
+  constructor() {
+    super(
+      "Microphone consent is disabled; enable Mic Consent in Settings before recording.",
+    );
+    this.name = "MicConsentDisabledError";
   }
 }
 
@@ -151,5 +163,32 @@ export async function openExternalNewsUrl(url: string): Promise<void> {
     throw new Error("Blocked non-HTTPS external URL");
   }
   return tauriInvoke<void>("open_external_news_url", { url });
+}
+
+export async function getVoicePttStatus(): Promise<{
+  recording_active?: boolean;
+  state?: string;
+}> {
+  return tauriInvoke<{ recording_active?: boolean; state?: string }>(
+    "get_voice_ptt_status",
+  );
+}
+
+export async function voicePttStart(
+  deviceIndex?: number | null,
+  wakeWordEnabled?: boolean | null,
+): Promise<VoicePttStartResponse> {
+  return tauriInvoke<VoicePttStartResponse>("voice_ptt_start", {
+    deviceIndex: deviceIndex ?? null,
+    wakeWordEnabled: wakeWordEnabled ?? null,
+  });
+}
+
+export async function voicePttStop(): Promise<VoicePttStopResponse> {
+  return tauriInvoke<VoicePttStopResponse>("voice_ptt_stop");
+}
+
+export async function voicePttCancel(): Promise<VoicePttCancelResponse> {
+  return tauriInvoke<VoicePttCancelResponse>("voice_ptt_cancel");
 }
 

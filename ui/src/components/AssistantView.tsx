@@ -3,8 +3,10 @@ import type {
   ConversationMessage,
   MicDeviceInfo,
   OperationRequest,
+  PipelineState,
   PlanStepView,
   PrivacySettings,
+  VoicePttPhase,
 } from "../types";
 import { buildOperationRequest } from "../api";
 import { formatShortTime } from "../utils/format";
@@ -16,9 +18,12 @@ interface AssistantViewProps {
   selectedMicIndex: number | null;
   onSelectMic: (idx: number) => void;
   onToggleMicConsent: (consent: boolean) => void;
-  isListening: boolean;
+  voicePhase: VoicePttPhase;
+  pipelineState: PipelineState;
   onStartPushToTalk: () => void;
+  onStopPushToTalk: () => void;
   onCancelPushToTalk: () => void;
+  onOpenSettings: () => void;
   ttsEnabled: boolean;
   isSpeaking: boolean;
   onToggleTts: () => void;
@@ -35,9 +40,12 @@ export function AssistantView({
   selectedMicIndex,
   onSelectMic,
   onToggleMicConsent,
-  isListening,
+  voicePhase,
+  pipelineState,
   onStartPushToTalk,
+  onStopPushToTalk,
   onCancelPushToTalk,
+  onOpenSettings,
   ttsEnabled,
   isSpeaking,
   onToggleTts,
@@ -47,6 +55,7 @@ export function AssistantView({
   busy,
 }: AssistantViewProps) {
   const [prompt, setPrompt] = useState("");
+  const [micConsentNotice, setMicConsentNotice] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -57,13 +66,31 @@ export function AssistantView({
   };
 
   const handlePreviewStep = (step: PlanStepView) => {
-    const req = buildOperationRequest(
-      step.operation,
-      step.parameters,
-      step.description,
-    );
+    const req =
+      step.request ??
+      buildOperationRequest(step.operation, step.parameters, step.description);
     onPreviewRequest(req);
   };
+
+  const handlePushToTalkClick = () => {
+    if (!privacy.mic_consent) {
+      setMicConsentNotice(true);
+      return;
+    }
+    setMicConsentNotice(false);
+    onStartPushToTalk();
+  };
+
+  const isListening = voicePhase === "Listening";
+  const isProcessingVoice = voicePhase === "Processing";
+  const voiceStatusLabel =
+    isListening
+      ? "Listening"
+      : isProcessingVoice
+        ? "Processing"
+        : pipelineState === "Waiting for Approval"
+          ? "Waiting for Approval"
+          : null;
 
   return (
     <div className="assistant-layout">
@@ -82,7 +109,10 @@ export function AssistantView({
           type="button"
           className={`pill ${privacy.mic_consent ? "ok" : "warn"}`}
           style={{ cursor: "pointer" }}
-          onClick={() => onToggleMicConsent(!privacy.mic_consent)}
+          onClick={() => {
+            setMicConsentNotice(false);
+            onToggleMicConsent(!privacy.mic_consent);
+          }}
           title="Toggle explicit microphone permission"
         >
           <span className="dot" />
@@ -94,7 +124,7 @@ export function AssistantView({
           aria-label="Microphone device"
           value={selectedMicIndex ?? ""}
           onChange={(e) => onSelectMic(Number(e.target.value))}
-          disabled={micDevices.length === 0}
+          disabled={micDevices.length === 0 || isListening || isProcessingVoice}
         >
           {micDevices.length === 0 ? (
             <option value="">No mic devices loaded</option>
@@ -107,29 +137,73 @@ export function AssistantView({
           )}
         </select>
 
-        <button
-          type="button"
-          className={`btn btn-sm ${isListening ? "btn-primary" : ""}`}
-          disabled={!privacy.mic_consent || isListening}
-          onClick={onStartPushToTalk}
-        >
-          {isListening ? "Listening…" : "Push to Talk"}
-        </button>
+        {voicePhase === "Idle" && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={handlePushToTalkClick}
+            title={
+              privacy.mic_consent
+                ? "Start push-to-talk recording"
+                : "Microphone consent required — click for Settings guidance"
+            }
+          >
+            Push to Talk
+          </button>
+        )}
 
         {isListening && (
           <>
-            <span className="listening-indicator">
-              <span className="dot" />
-              Capturing audio…
-            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onStopPushToTalk}
+            >
+              Stop &amp; Transcribe
+            </button>
             <button
               type="button"
               className="btn btn-danger btn-sm"
               onClick={onCancelPushToTalk}
             >
-              Cancel
+              Cancel Voice
             </button>
           </>
+        )}
+
+        {isProcessingVoice && (
+          <button type="button" className="btn btn-sm" disabled>
+            Processing Voice…
+          </button>
+        )}
+
+        {voiceStatusLabel && (
+          <span
+            className={`pill ${
+              voiceStatusLabel === "Listening"
+                ? "accent"
+                : "warn"
+            }`}
+            aria-live="polite"
+          >
+            <span className="dot" />
+            {voiceStatusLabel}
+          </span>
+        )}
+
+        {!privacy.mic_consent && (
+          <span className="muted" style={{ fontSize: 12 }}>
+            Mic Consent is disabled — enable Mic Consent in{" "}
+            <button
+              type="button"
+              className="link-btn"
+              onClick={onOpenSettings}
+            >
+              Settings
+            </button>{" "}
+            before recording.
+          </span>
         )}
 
         <div style={{ marginLeft: "auto" }} className="row">
@@ -152,6 +226,40 @@ export function AssistantView({
         </div>
       </div>
 
+      {!privacy.mic_consent && micConsentNotice && (
+        <div
+          className="card row"
+          role="alert"
+          style={{
+            justifyContent: "space-between",
+            borderColor: "rgba(251, 191, 36, 0.45)",
+            background: "var(--warn-dim)",
+          }}
+        >
+          <span>
+            <strong>Microphone consent is disabled.</strong> Enable{" "}
+            <strong>Mic Consent</strong> in Settings (or click the Mic Consent
+            pill above) before using Push to Talk.
+          </span>
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenSettings}
+            >
+              Open Settings
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setMicConsentNotice(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="timeline" role="log" aria-live="polite">
         {messages.length === 0 ? (
           <div className="card muted">
@@ -167,6 +275,30 @@ export function AssistantView({
                 <span>{msg.role.toUpperCase()}</span>
                 <span>{formatShortTime(msg.timestamp_utc)}</span>
               </div>
+
+              {msg.transcript && (
+                <div
+                  className="diff-item row"
+                  style={{
+                    justifyContent: "space-between",
+                    marginBottom: 8,
+                    gap: 8,
+                  }}
+                >
+                  <span className="pill warn">
+                    Untrusted Voice Transcript
+                    {msg.transcript.untrusted_input ? " (Untrusted Input)" : ""}
+                  </span>
+                  <span className="muted mono">
+                    {msg.transcript.backend_id} · {msg.transcript.language} ·{" "}
+                    {msg.transcript.duration_s.toFixed(1)}s
+                    {msg.transcript.confidence !== null
+                      ? ` · ${(msg.transcript.confidence * 100).toFixed(0)}%`
+                      : ""}
+                  </span>
+                </div>
+              )}
+
               <div style={{ whiteSpace: "pre-wrap" }}>{msg.text}</div>
 
               {msg.planSteps && msg.planSteps.length > 0 && (
@@ -248,12 +380,12 @@ export function AssistantView({
           placeholder="Ask SentinelAI to inspect system telemetry, browse safe files, or plan a task..."
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          disabled={busy}
+          disabled={busy || isListening || isProcessingVoice}
         />
         <button
           type="submit"
           className="btn btn-primary"
-          disabled={busy || !prompt.trim()}
+          disabled={busy || isListening || isProcessingVoice || !prompt.trim()}
         >
           {busy ? "Working…" : "Send"}
         </button>

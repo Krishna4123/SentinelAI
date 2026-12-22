@@ -14,6 +14,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any, TextIO
 
 from sentinelai.ai import (
@@ -224,12 +225,45 @@ def _serialize_briefing(briefing: NewsBriefing) -> dict[str, Any]:
     }
 
 
+def _resolve_whisper_model_dir(candidate_dir: Path) -> Path | None:
+    """Resolve either a direct CTranslate2 model dir or a HF cache snapshot containing `model.bin`."""
+    if not candidate_dir.exists() or not candidate_dir.is_dir():
+        return None
+    if (candidate_dir / "model.bin").is_file():
+        return candidate_dir
+    snapshots = sorted(
+        candidate_dir.glob("models--*--faster-whisper-*/snapshots/*"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for snap in snapshots:
+        if (snap / "model.bin").is_file():
+            return snap
+    return None
+
+
 def _default_stt_backend() -> SttBackend:
-    """Return a local CPU STT backend only when explicitly configured; never auto-download."""
-    model_path = os.environ.get("SENTINELAI_STT_MODEL_PATH", "").strip()
-    if model_path:
+    """Return a local CPU STT backend when configured or cached locally; never auto-download."""
+    candidates: list[Path] = []
+    env_path = os.environ.get("SENTINELAI_STT_MODEL_PATH", "").strip()
+    if env_path:
+        candidates.append(Path(env_path))
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        models_root = Path(local_app_data) / "SentinelAI" / "models"
+        candidates.extend(
+            [
+                models_root / "whisper-base.en",
+                models_root / "whisper-tiny.en",
+            ]
+        )
+
+    for raw_dir in candidates:
+        resolved = _resolve_whisper_model_dir(raw_dir)
+        if resolved is None:
+            continue
         candidate = FasterWhisperCpuBackend(
-            model_path=model_path,
+            model_path=resolved,
             device="cpu",
             compute_type="int8",
             allow_download=False,

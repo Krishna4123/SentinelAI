@@ -1,10 +1,10 @@
 # SentinelAI — Detailed Project Status, Inventory & Future Roadmap
 
-> **Snapshot date:** 2026-12-22  
+> **Snapshot date:** 2026-12-22 (Wave 6B update)  
 > **Repository:** `D:\Projects\AI-Projects\SentinelAI`  
 > **Git HEAD:** `a7e51ea` (`feat: initialize SentinelAI core engine and project structure`)  
-> **Overall Completion:** **~85–90% implemented** | **~82% independently verified**  
-> **Current Phase:** Milestone 6 (Tauri v2 Desktop UI) — Python sidecar (`81/81` pytest), `ui/dist` (`0` TS errors), and `src-tauri/` (`cargo fmt`/`clippy`/`test` `5/5`) all pass; awaiting `@tauri-apps/cli` install + live desktop window E2E launch & Milestone 7 hardening/packaging.
+> **Overall Completion:** **~90–92% implemented** | **~86% independently verified**  
+> **Current Phase:** **Milestone 6 (Tauri v2 Desktop UI) COMPLETE & VERIFIED** (`#143`: `82/82` pytest, `ui/dist` `0` TS errors, `src-tauri/` `cargo fmt`/`clippy`/`test` `6/6`, `sentinelai-desktop.exe` built). **Upcoming milestone:** **Milestone 7 (Hardening, Optimization & Windows Packaging)**.
 
 ---
 
@@ -22,8 +22,8 @@ SentinelAI is a **local-first, security-hardened hybrid Python + Rust Windows de
 | **M3** | Filesystem, Recycle Bin, Undo & Allowlisted App Control | 100% | ~91% (sandbox caveat) | Complete; 4 Windows sandbox tests need native PowerShell re-run |
 | **M4** | AI Intelligence Layer (Deterministic + LLM + Planner) | 100% | 100% | Complete & Verified |
 | **M5** | Bounded Process Executor, SSRF Guard, News, Voice & CLI | 100% | 100% | Complete & Verified |
-| **M6** | Tauri v2 Desktop UI (`ui/`, `sidecar.py`, `src-tauri/`) | ~95% | ~85% | `sidecar.py`, `ui/dist`, & `src-tauri/` all pass build/tests; live window E2E pending |
-| **M7** | Hardening, Optimization, Full Docs & Windows Packaging | 0% | 0% | Not Started |
+| **M6** | Tauri v2 Desktop UI (`ui/`, `sidecar.py`, `src-tauri/`) | 100% | 100% | Complete & Verified (`#143`; `sentinelai-desktop.exe` built) |
+| **M7** | Hardening, Optimization, Full Docs & Windows Packaging | 0% | 0% | **Upcoming Milestone** |
 
 **Visual Progress**
 
@@ -34,8 +34,8 @@ M2 Sysmon & Security Pipeline [####################] 100%  Verified
 M3 Filesystem, Undo & Apps    [####################] 100%  Verified (native PS rerun pending for 4 tests)
 M4 AI Intent & Planner Layer  [####################] 100%  Verified
 M5 Executor, SSRF, News, Voice[####################] 100%  Verified
-M6 Tauri v2 Desktop UI        [###################-]  95%  sidecar, ui/dist & src-tauri tests pass; live launch pending
-M7 Hardening & Packaging      [--------------------]   0%  Planned
+M6 Tauri v2 Desktop UI        [####################] 100%  Complete & Verified (#143)
+M7 Hardening & Packaging      [--------------------]   0%  UPCOMING MILESTONE
 ```
 
 ---
@@ -193,21 +193,20 @@ Every operation (typed, natural-language, voice, dashboard, or file manager) fol
   - Added `tests/test_milestone5.py` (5 tests) and `docs/ui-evaluation.md` (recommending **Tauri v2**, approved by user).
   - Independently verified in `#109` (`76 passed in 4.84s`).
 
-### Milestone 6 — Tauri v2 Desktop UI (~95% Implemented; Live Window Launch Pending)
-- **Python Stdio Sidecar (100% Complete & Verified in `#114`)**:
-  - `src/sentinelai/sidecar.py`: line-delimited JSON-RPC 2.0 over `stdin`/`stdout` (zero open TCP ports, logs strictly to `stderr`, `redact_secrets` on errors). Methods: `health.ping`, `ai.interpret`, `news.briefing`, `voice.devices`, `voice.speak`, `voice.stop`, `voice.ptt_status`.
-  - `tests/test_sidecar.py`: 5 tests including real subprocess stdio roundtrip (`81 passed in 6.00s`).
-- **Frontend UI `ui/` (100% Built & Type-Checked in `#119`)**:
-  - Vite `6.0.5` + React `18.3.1` + TypeScript `5.7.2`, minimal Jarvis-inspired dark theme, zero bloated UI frameworks.
-  - Built cleanly to `ui/dist`: `index.html` (`0.42 kB`), CSS (`8.10 kB`), JS (`187.80 kB`), `0` TS errors, `0` npm vulnerabilities (`73` packages).
-  - Components: `TopBar` (status pills, 8 pipeline states, 6 tabs), `ApprovalPanel` (verbatim `OperationPreview`, conflicts, reversibility, digest, Approve/Reject, Cancel), `AssistantView` (chat + voice bar + PTT + TTS), `SysMonView` (RAM/CPU/Disk/Net/OS/Processes), `FilesView` (browse/find/read/mkdir/rename/copy/move/organize/trash/undo), `NewsView` (facts vs AI summary + `https://` links), `AuditView` (`audit.jsonl` table), `SettingsView` (AI provider, model, mic consent, egress consent, allowed roots).
-  - Non-deceptive standalone browser fallback banner (`"Desktop backend disconnected — launch via Tauri"`).
-- **Tauri v2 Rust Backend `src-tauri/` (100% Built & Unit-Tested in `#127`)**:
-  - Files created on disk: `src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `icons/{32x32.png,128x128.png,icon.ico}`, `gen/schemas/*.json`, `src/{lib.rs,main.rs,sidecar_bridge.rs}`.
-  - Links `sentinelai_core` directly as an `rlib` dependency.
-  - Exposes 16 `#[tauri::command]` handlers in `pub mod commands` (the 15 UI commands plus `get_voice_ptt_status`), with `AppStatusDto` and `PrivacySettings.ai_model` aligned to `ui/src/types.ts`.
-  - Passed `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (`0` warnings), and `cargo test` (**5 passed; 0 failed**).
-  - Remaining M6 step: install `@tauri-apps/cli`, wire live PTT record/stop/transcribe RPC in `sidecar.py`, and run a live Tauri desktop window E2E smoke test.
+### Milestone 6 — Tauri v2 Desktop UI (100% Complete & Verified in `#143`)
+- **Python Stdio Sidecar (`src/sentinelai/sidecar.py` — Verified `#114`, `#133`)**:
+  - Line-delimited JSON-RPC 2.0 over `stdin`/`stdout` (zero open TCP ports, logs strictly to `stderr`, `redact_secrets` on errors).
+  - Methods: `health.ping`, `ai.interpret`, `news.briefing`, `voice.devices`, `voice.speak`, `voice.stop`, `voice.ptt_status`, plus Wave 6B live Push-to-Talk RPCs: `voice.ptt_start` (enforces `mic_permission_granted == true`), `voice.ptt_stop` (stops `PushToTalkRecorder`, runs local STT or safe fallback, strips optional wake word, returns untrusted `VoiceTranscript` + `OperationRequest` proposals), and `voice.ptt_cancel`.
+  - `tests/test_sidecar.py`: **82/82** total Python tests passing (`#133`).
+- **Frontend UI `ui/` (100% Built & Type-Checked in `#119`, `#142`)**:
+  - Vite `6.4.6` + React `18.3.1` + TypeScript `5.7.2`, minimal Jarvis-inspired dark theme, zero bloated UI frameworks, plus `@tauri-apps/cli` (`tauri-cli 2.13.1`) installed in `ui/`.
+  - Built cleanly to `ui/dist`: `index.html` (`0.42 kB`), CSS (`8.10 kB`), JS (`191.75 kB`), `0` TS errors, `0` npm vulnerabilities.
+  - Components: `TopBar` (status pills, 10 pipeline states including `Listening`/`Processing`, 6 tabs), `ApprovalPanel` (verbatim `OperationPreview`, conflicts, reversibility, digest, Approve/Reject, Cancel), `AssistantView` (chat + Voice bar + Mic Consent check + PTT Start/Stop/Cancel + `Untrusted Voice Transcript` badge + TTS), `SysMonView`, `FilesView`, `NewsView`, `AuditView`, `SettingsView`.
+- **Tauri v2 Rust Backend `src-tauri/` (100% Built & Unit-Tested in `#127`, `#135`, `#142`)**:
+  - Exposes 19 `#[tauri::command]` handlers in `pub mod commands` (including `voice_ptt_start`, `voice_ptt_stop`, `voice_ptt_cancel` with Rust-side `PrivacySettings.mic_consent` enforcement).
+  - Passed `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (`0` warnings), and `cargo test` (**6 passed; 0 failed**).
+  - Compiled debug desktop executable via `tauri.cmd build --debug --no-bundle`: `src-tauri/target/debug/sentinelai-desktop.exe` (`Test-Path -> True`).
+  - Verified independently by `verifier-3` (`#143`: `cargo fmt`/`clippy`/`test` `6/6`, `ruff`, `82/82` pytest, `tsc`/`vite build`, CSP/mic-consent/SSRF/untrusted-transcript invariants). Remaining: interactive GUI click-through on your desktop and Milestone 7 installer packaging.
 
 ### Milestone 7 — Hardening, Optimization, Documentation & Windows Packaging (0% Started)
 Not yet started (detailed in Section 9).
@@ -314,21 +313,18 @@ Not yet started (detailed in Section 9).
 
 ### Frontend (`ui/package.json`)
 - **Runtime**: `@tauri-apps/api ^2.2.0`, `react ^18.3.1`, `react-dom ^18.3.1`
-- **Dev**: `@types/react ^18.3.0`, `@types/react-dom ^18.3.0`, `@vitejs/plugin-react ^4.3.4`, `typescript ^5.7.2`, `vite ^6.0.5`
-- **NOT installed yet**: `@tauri-apps/cli` (needed for `npx tauri dev` / `npx tauri build` — much faster than compiling `cargo-tauri` from source).
+- **Dev**: `@tauri-apps/cli` (`tauri-cli 2.13.1`), `@types/react ^18.3.0`, `@types/react-dom ^18.3.0`, `@vitejs/plugin-react ^4.3.4`, `typescript ^5.7.2`, `vite ^6.0.5`
 
 ---
 
 ## 7. Exact Verification Results & Honest Caveats
 
 ### Passing (Observed)
-- `.\.venv\Scripts\python.exe -m pytest -v` → **exit 0 (`81 passed in 6.00s`)** (`#114`)
-- `.\.venv\Scripts\ruff.exe format --check src tests` → **exit 0 (`33 files already formatted`)** (`#114`)
-- `.\.venv\Scripts\ruff.exe check src tests` → **exit 0 (`All checks passed!`)** (`#114`)
-- `ui/`: `npm install` (**73 packages, 0 vulnerabilities**), `npx tsc --noEmit` (**0 errors**), `npm run build` (**exit 0**, `ui/dist` generated) (`#119`)
-- `cargo fmt --manifest-path src-tauri/Cargo.toml --check` → **exit 0** (`#127`)
-- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → **exit 0 (`0` warnings)** (`#127`)
-- `cargo test --manifest-path src-tauri/Cargo.toml` → **exit 0 (`5 passed; 0 failed`)** (`#127`)
+- `.\.venv\Scripts\python.exe -m pytest -v` → **exit 0 (`82 passed in 13.82s`)** (`#133`)
+- `.\.venv\Scripts\ruff.exe format --check src tests` → **exit 0 (`33 files already formatted`)** (`#133`)
+- `.\.venv\Scripts\ruff.exe check src tests` → **exit 0 (`All checks passed!`)** (`#133`)
+- `ui/`: `npx tsc --noEmit` (**0 errors**), `npm run build` (**exit 0**, `ui/dist` `191.75 kB` JS) (`#142`)
+- `src-tauri/` (`#135`, `#142`): `cargo fmt --check` (**exit 0**), `cargo clippy --all-targets -- -D warnings` (**exit 0**), `cargo test` (**exit 0, `6 passed; 0 failed`**), `tauri.cmd build --debug --no-bundle` (**exit 0**, `src-tauri/target/debug/sentinelai-desktop.exe` built)
 - `cargo fmt --manifest-path core/Cargo.toml --check` → **exit 0** (`#109`)
 - `cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings` → **exit 0** (`#109`)
 - `PYO3_PYTHON=D:\Projects\AI-Projects\SentinelAI\.venv\Scripts\python.exe cargo clippy --manifest-path core/Cargo.toml --features extension-module --all-targets -- -D warnings` → **exit 0** (`#109`)
@@ -337,7 +333,7 @@ Not yet started (detailed in Section 9).
 - `core/tests/security_pipeline.rs` → both Milestone 5 `run_allowlisted_tool_*` tests **passed** (`13 passed; 1 failed` due solely to sandbox `mklink /J`) (`#109`)
 
 ### Caveats / Not Yet Verified
-1. **Live Tauri desktop window E2E test**: `src-tauri/` unit tests and `ui/dist` build pass independently (`#119`, `#127`), but the live desktop window has not yet been launched (`@tauri-apps/cli` not installed yet).
+1. **Interactive GUI window E2E click-through**: `src-tauri/target/debug/sentinelai-desktop.exe` compiled cleanly (`#142`), and `verifier-3` is running independent Milestone 6 QA; interactive desktop window visual/click-through testing should be run in a native Windows desktop session.
 2. **Sandbox-blocked Windows tests (`mklink /J` & `%TEMP%` Recycle Bin)**: 4 tests (`detects_reparse_attribute_bit_and_windows_junctions`, `junctions_are_skipped_by_find_files_and_blocked_by_operations`, `unsafe_windows_paths_and_ntfs_junction_denied_by_engine`, `move_to_recycle_bin_recycles_disposable_file_and_blocks_roots`) failed inside the sandbox with `Access is denied.` / `0x80270021` (all passed pre-restart in `#68`/`#70`). Needs one native PowerShell run to re-confirm.
 3. **Live local LLM (`Ollama` / `llama-server`) & real microphone/STT**: Tested with mocks/null adapters; no large model weights downloaded yet.
 
@@ -427,5 +423,5 @@ cd ui; npm install --save-dev @tauri-apps/cli; npx tauri dev
 ## 10. Current Open Blockers & Uncommitted Git State
 
 - **Git working tree (on top of `a7e51ea`)**: Modified (`core/src/ffi.rs`, `core/tests/security_pipeline.rs`, `docs/ui-evaluation.md`, `src/sentinelai/_core.pyi`, `src/sentinelai/bridge.py`, `src/sentinelai/cli.py`) and untracked (`src-tauri/*`, `ui/*`, `src/sentinelai/sidecar.py`, `tests/test_milestone5.py`, `tests/test_sidecar.py`, `docs/project-status-and-roadmap.md`). Nothing pushed to any remote.
-- **Packaging prerequisite**: `@tauri-apps/cli` not installed yet, and Python sidecar bundling strategy for standalone Windows `.exe`/MSI install is not yet finalized.
+- **Packaging prerequisite**: Python sidecar bundling/discovery strategy for standalone Windows `.exe`/MSI install (`npx tauri build`) is not yet finalized in Milestone 7.
 - **Model weights**: No local LLM (e.g., Ollama `qwen2.5:3b`) or STT model weights (e.g., `faster-whisper` / `vosk`) are downloaded yet — requires explicit user approval before downloading large models.

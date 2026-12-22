@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "defusedxml>=0.7.1",
+    "faster-whisper>=1.2.1",
     "numpy>=2.5.5",
     "pyttsx3>=2.99",
     "sounddevice>=0.5.6",

@@ -95,15 +95,11 @@ impl PolicyConfig {
 impl Default for PolicyConfig {
     fn default() -> Self {
         let mut roots = Vec::new();
-        if let Some(home) = discover_user_profile_dir() {
-            for folder in ["Desktop", "Documents", "Downloads", "Pictures"] {
-                let candidate = home.join(folder);
-                if candidate.exists()
-                    && let Ok(normalized) = normalize_root_candidate(&candidate)
-                {
-                    roots.push(normalized);
-                }
-            }
+        let d_drive = PathBuf::from(r"D:\");
+        if d_drive.exists()
+            && let Ok(normalized) = normalize_root_candidate(&d_drive)
+        {
+            roots.push(normalized);
         }
         Self {
             allowed_roots: roots,
@@ -1228,17 +1224,6 @@ fn normalize_root_candidate(root: &Path) -> Result<PathBuf, String> {
     } else {
         Ok(rebuilt)
     }
-}
-
-fn discover_user_profile_dir() -> Option<PathBuf> {
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(profile));
-    }
-    let drive = std::env::var_os("HOMEDRIVE")?;
-    let home = std::env::var_os("HOMEPATH")?;
-    let mut combined = PathBuf::from(drive);
-    combined.push(home);
-    Some(combined)
 }
 
 fn path_is_within_case_insensitive(path: &Path, root: &Path) -> bool {

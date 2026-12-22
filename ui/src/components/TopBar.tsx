@@ -22,9 +22,11 @@ function pipelineClass(state: PipelineState): string {
     case "Succeeded":
       return "ok";
     case "Waiting for Approval":
+    case "Processing":
     case "Understanding":
     case "Planning":
       return "warn";
+    case "Listening":
     case "Executing":
       return "accent";
     case "Failed":
